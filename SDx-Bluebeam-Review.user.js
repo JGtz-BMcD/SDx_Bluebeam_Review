@@ -6,7 +6,7 @@
 // @supportURL   https://github.com/JGtz-BMcD/SDx_Bluebeam_Review/issues
 // @downloadURL  https://raw.githubusercontent.com/JGtz-BMcD/SDx_Bluebeam_Review/main/SDx-Bluebeam-Review.user.js
 // @updateURL    https://raw.githubusercontent.com/JGtz-BMcD/SDx_Bluebeam_Review/main/SDx-Bluebeam-Review.user.js
-// @version      1.6.0
+// @version      1.6.1
 // @description  Import markups made in Bluebeam Revu (standard PDF annotations, incl. snapshots/stamps) into your own SDx markup layer on the document you are viewing, with author/date/subject metadata tracked. Drag and drop the PDF into the popup, or use Export to Bluebeam to copy the SDx PDF to a working folder and import it back after saving.
 // @match        https://*/enr01/*
 // @match        https://*/ENR01/*
@@ -17,7 +17,7 @@
 // ==/UserScript==
 (function () {
     "use strict";
-    const VERSION = "1.6.0";
+    const VERSION = "1.6.1";
     const TOOL = "Bluebeam Review";
     const ICON = "\u{1F4D0}";
     const IDS = { style: "sdxbm_style", btn: "sdxbm_btn", modal: "sdxbm_modal", backdrop: "sdxbm_backdrop" };
@@ -263,12 +263,9 @@
                     head: a.CL ? lineEnding(a.LE, 0) : null
                 };
                 body = `${contents}${da.da ? `<defaultappearance>${xmlEsc(da.da)}</defaultappearance>` : ""}${a.DS ? `<defaultstyle>${xmlEsc(a.DS)}</defaultstyle>` : ""}`;
-                // A callout with a zero border width has an invisible leader in SDx, and one with no colour has a
-                // default one. Bluebeam draws the leader 1pt wide in the text colour, so do the same.
-                if (Array.isArray(a.CL) && a.CL.length >= 4) {
-                    if (!(Number(width) > 0)) common.width = "1";
-                    if (!common.color && da.color) common.color = da.color;
-                }
+                // A callout with a zero border width has an invisible leader in SDx. Bluebeam draws the leader 1pt wide.
+                // (Do NOT set "color" here: for a free-text box SDx treats it as the background FILL colour.)
+                if (Array.isArray(a.CL) && a.CL.length >= 4 && !(Number(width) > 0)) common.width = "1";
                 // SDx callouts have one leader. Bluebeam notes with several leaders keep the extras in BsiCLAux:
                 // each leader is [tip..., knee, edge]. Leader 0's first tip is the native one; draw the rest as arrows.
                 if (!Array.isArray(a.BsiCLAux) && Array.isArray(a.CLEx) && a.CLEx.length >= 2 && Array.isArray(a.CL) && a.CL.length >= 4) {
