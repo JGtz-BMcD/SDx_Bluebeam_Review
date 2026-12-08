@@ -6,7 +6,7 @@
 // @supportURL   https://github.com/JGtz-BMcD/SDx_Bluebeam_Review/issues
 // @downloadURL  https://raw.githubusercontent.com/JGtz-BMcD/SDx_Bluebeam_Review/main/SDx-Bluebeam-Review.user.js
 // @updateURL    https://raw.githubusercontent.com/JGtz-BMcD/SDx_Bluebeam_Review/main/SDx-Bluebeam-Review.user.js
-// @version      1.5.5
+// @version      1.6.0
 // @description  Import markups made in Bluebeam Revu (standard PDF annotations, incl. snapshots/stamps) into your own SDx markup layer on the document you are viewing, with author/date/subject metadata tracked. Drag and drop the PDF into the popup, or use Export to Bluebeam to copy the SDx PDF to a working folder and import it back after saving.
 // @match        https://*/enr01/*
 // @match        https://*/ENR01/*
@@ -17,7 +17,7 @@
 // ==/UserScript==
 (function () {
     "use strict";
-    const VERSION = "1.5.5";
+    const VERSION = "1.6.0";
     const TOOL = "Bluebeam Review";
     const ICON = "\u{1F4D0}";
     const IDS = { style: "sdxbm_style", btn: "sdxbm_btn", modal: "sdxbm_modal", backdrop: "sdxbm_backdrop" };
@@ -206,6 +206,11 @@
         if (Array.isArray(a.RD) && a.RD.length === 4 && type !== "FreeText") {
             common.fringe = numList(a.RD);
         }
+        // Bluebeam "Cloud+" (a cloud grouped with a callout) links the pieces as a Group reply. The SDx viewer treats
+        // anything with inreplyto as a reply and does not draw it, so grouped pieces are imported as standalone
+        // shapes and the link is kept in the custom data.
+        const grouped = Boolean(opts.parentName) && a.RT === "Group";
+        if (grouped) { common.inreplyto = null; common.replytype = null; }
         const custom = {
             ID: opts.markupOBID,
             bbAuthor: a.T || "",
@@ -213,6 +218,7 @@
             bbSubject: a.Subj || "",
             bbImportedAt: opts.importedAt
         };
+        if (grouped) custom.bbGroupedWith = opts.parentName;
         const contents = (a.Contents || lsContents) ? `<contents>${xmlEsc(a.Contents || lsContents)}</contents>` : "";
         let tag = type.toLowerCase();
         let extra = {};
@@ -257,6 +263,12 @@
                     head: a.CL ? lineEnding(a.LE, 0) : null
                 };
                 body = `${contents}${da.da ? `<defaultappearance>${xmlEsc(da.da)}</defaultappearance>` : ""}${a.DS ? `<defaultstyle>${xmlEsc(a.DS)}</defaultstyle>` : ""}`;
+                // A callout with a zero border width has an invisible leader in SDx, and one with no colour has a
+                // default one. Bluebeam draws the leader 1pt wide in the text colour, so do the same.
+                if (Array.isArray(a.CL) && a.CL.length >= 4) {
+                    if (!(Number(width) > 0)) common.width = "1";
+                    if (!common.color && da.color) common.color = da.color;
+                }
                 // SDx callouts have one leader. Bluebeam notes with several leaders keep the extras in BsiCLAux:
                 // each leader is [tip..., knee, edge]. Leader 0's first tip is the native one; draw the rest as arrows.
                 if (!Array.isArray(a.BsiCLAux) && Array.isArray(a.CLEx) && a.CLEx.length >= 2 && Array.isArray(a.CL) && a.CL.length >= 4) {
@@ -752,7 +764,22 @@
         }
     }
 
+    // Some PDF producers (e.g. ActiveReports) write the header as "%PDF-2" instead of "%PDF-2.0". The parser
+    // used to read annotations rejects that, so add the missing ".0" in the in-memory copy.
+    function fixPdfHeader(buf) {
+        const u8 = new Uint8Array(buf);
+        const head = String.fromCharCode(...u8.subarray(0, 12));
+        const m = /^%PDF-(\d)(?=[\r\n])/.exec(head);
+        if (!m) return buf;
+        const out = new Uint8Array(u8.length + 2);
+        out.set(u8.subarray(0, 6), 0);
+        out[6] = 46; out[7] = 48;
+        out.set(u8.subarray(6), 8);
+        return out.buffer;
+    }
+
     async function readBluebeamPdf(arrayBuffer) {
+        arrayBuffer = fixPdfHeader(arrayBuffer);
         await ensureLibs();
         const P = window.PDFLib;
         const doc = await P.PDFDocument.load(arrayBuffer, { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false });
@@ -1574,7 +1601,7 @@
         const res = await fetch(url, { credentials: "include" });
         if (!res.ok) return null;
         await ensureLibs();
-        const doc = await window.PDFLib.PDFDocument.load(await res.arrayBuffer(), { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false });
+        const doc = await window.PDFLib.PDFDocument.load(fixPdfHeader(await res.arrayBuffer()), { ignoreEncryption: true, throwOnInvalidObject: false, updateMetadata: false });
         return doc.getPages().map(pg => { const b = pg.getCropBox(); return { w: b.width, h: b.height }; });
     }
     async function getSdxPageSizes() {
@@ -2702,7 +2729,7 @@
             }
             const parsed = await readBluebeamPdf(buf);
             parsed.fileName = file.name;
-            parsed.bytes = buf;
+            parsed.bytes = fixPdfHeader(buf);
             state.parsed = parsed;
             state.authorSel = null;
             state.check = null;
